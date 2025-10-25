@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sahil Attendance Calendar</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+body { font-family: Arial; padding:10px; background:#f0f0f0; }
+h1 { text-align:center; }
+input, select, button { padding:5px; margin:5px; }
+button { cursor:pointer; }
+.table-container { overflow-x:auto; width:100%; margin-top:10px; }
+table { border-collapse: collapse; width:100%; background:#fff; table-layout:auto; }
+th, td { border:1px solid #ccc; padding:6px; text-align:center; word-wrap:break-word; font-size:12px; }
+th.sticky, td.sticky { position: sticky; left:0; background:#fff; z-index:2; min-width:160px; text-align:left; }
+input[type=checkbox] { transform:scale(1.2); margin:2px; }
+@media screen and (max-width:600px){ th, td { font-size:10px; padding:4px; } input[type=checkbox] { transform:scale(0.9); } }
+</style>
+</head>
+<body>
+
+<h1>Sahil Attendance Calendar</h1>
+
+<h3>Select Month & Year</h3>
+<select id="monthSelect" onchange="changeMonthYear()">
+  <option value="0">January</option><option value="1">February</option><option value="2">March</option>
+  <option value="3">April</option><option value="4">May</option><option value="5">June</option>
+  <option value="6">July</option><option value="7">August</option>
+  <option value="8">September</option><option value="9">October</option>
+  <option value="10">November</option><option value="11">December</option>
+</select>
+<select id="yearSelect" onchange="changeMonthYear()"></select>
+
+<h3>Add / Edit Students</h3>
+<input type="text" id="studentName" placeholder="Enter student name">
+<button onclick="addStudent()">Add Student</button>
+<input type="file" id="importExcel" accept=".xlsx, .xls" onchange="importExcel(event)">
+
+<div class="table-container">
+    <table id="attendanceTable">
+        <thead id="tableHead"></thead>
+        <tbody id="tableBody"></tbody>
+    </table>
+</div>
+
+<button onclick="exportToExcel()">Export Attendance to Excel</button>
+
+<div class="summary">
+<h3>Attendance Summary</h3>
+<select id="summarySelect" onchange="showSummary()">
+    <option value="">--Select Student--</option>
+</select>
+<div id="summaryDisplay"></div>
+</div>
+
+<script>
+let students = JSON.parse(localStorage.getItem("students") || "[]");
+let attendanceData = JSON.parse(localStorage.getItem("attendanceData") || "{}");
+let selectedMonth = new Date().getMonth();
+let selectedYear = new Date().getFullYear();
+
+const monthSelect = document.getElementById("monthSelect");
+monthSelect.value = selectedMonth;
+const yearSelect = document.getElementById("yearSelect");
+for(let y=selectedYear-5; y<=selectedYear+5; y++){
+    const opt=document.createElement("option"); opt.value=y; opt.textContent=y;
+    if(y===selectedYear) opt.selected=true;
+    yearSelect.appendChild(opt);
+}
+
+function changeMonthYear(){ selectedMonth=parseInt(monthSelect.value); selectedYear=parseInt(yearSelect.value); generateCalendar(); showSummary(); }
+
+function saveData(){ localStorage.setItem("students", JSON.stringify(students)); localStorage.setItem("attendanceData", JSON.stringify(attendanceData)); }
+
+function addStudent(){
+    const name=document.getElementById('studentName').value.trim();
+    if(!name){ alert("Enter name!"); return; }
+    if(!students.includes(name)) students.push(name);
+    document.getElementById('studentName').value='';
+    saveData(); updateSummarySelect(); generateCalendar();
+}
+
+function updateSummarySelect(){
+    const sel=document.getElementById("summarySelect");
+    sel.innerHTML='<option value="">--Select Student--</option>';
+    students.forEach(s=>{ const opt=document.createElement("option"); opt.value=s; opt.textContent=s; sel.appendChild(opt); });
+}
+
+function generateCalendar(){
+    const thead=document.getElementById("tableHead");
+    const tbody=document.getElementById("tableBody");
+    const daysInMonth=new Date(selectedYear,selectedMonth+1,0).getDate();
+    const dates=Array.from({length:daysInMonth},(_,i)=>i+1);
+
+    thead.innerHTML='';
+    const headRow=document.createElement("tr");
+    headRow.innerHTML="<th>#</th><th class='sticky'>Name</th>";
+    dates.forEach(d=>headRow.innerHTML+=`<th>${d}</th>`);
+    headRow.innerHTML += "<th>Total P</th><th>Total A</th><th>Delete</th>";
+    thead.appendChild(headRow);
+
+    tbody.innerHTML='';
+    students.forEach((name,sidx)=>{
+        const tr=document.createElement("tr");
+        const tdIndex=document.createElement("td"); tdIndex.textContent=sidx+1;
+        const tdName=document.createElement("td"); tdName.textContent=name; tdName.className='sticky';
+        tdName.contentEditable=true;
+        tdName.onblur=function(){ students[sidx]=tdName.textContent.trim(); saveData(); updateSummarySelect(); generateCalendar(); showSummary(); }
+        tr.appendChild(tdIndex); tr.appendChild(tdName);
+
+        let totalP=0;
+        dates.forEach(d=>{
+            const td=document.createElement("td");
+            const chk=document.createElement("input"); chk.type="checkbox";
+            const key=`${selectedYear}-${selectedMonth+1}_${name}_${d}`;
+            chk.checked=attendanceData[key]===true;
+            if(chk.checked) totalP++;
+            chk.onchange=function(){ attendanceData[key]=chk.checked; saveData(); generateCalendar(); showSummary(); }
+            td.appendChild(chk); tr.appendChild(td);
+        });
+        const tdTotalP=document.createElement("td"); tdTotalP.textContent=totalP;
+        const tdTotalA=document.createElement("td"); tdTotalA.textContent=dates.length-totalP;
+        tr.appendChild(tdTotalP); tr.appendChild(tdTotalA);
+
+        const tdDelete=document.createElement("td");
+        const btn=document.createElement("button"); btn.textContent="Delete";
+        btn.onclick=function(){
+            if(confirm(`Delete ${name}?`)){
+                students.splice(sidx,1);
+                Object.keys(attendanceData).forEach(k=>{ if(k.includes(`_${name}_`)) delete attendanceData[k]; });
+                saveData(); updateSummarySelect(); generateCalendar(); showSummary();
+            }
+        }
+        tdDelete.appendChild(btn); tr.appendChild(tdDelete);
+
+        tbody.appendChild(tr);
+    });
+}
+
+function showSummary(){
+    const sel=document.getElementById("summarySelect");
+    const display=document.getElementById("summaryDisplay");
+    display.innerHTML='';
+    const student=sel.value;
+    if(!student) return;
+
+    const daysInMonth=new Date(selectedYear,selectedMonth+1,0).getDate();
+    const dates=Array.from({length:daysInMonth},(_,i)=>i+1);
+    let html="<table style='border-collapse:collapse;width:100%;'><tr>";
+    dates.forEach(d=>html+=`<th>${d}</th>`);
+    html+="<th>Total P</th><th>Total A</th></tr><tr>";
+    let totalP=0;
+    dates.forEach(d=>{
+        const key=`${selectedYear}-${selectedMonth+1}_${student}_${d}`;
+        const val=attendanceData[key]? 'P':'A';
+        if(val==='P') totalP++;
+        html+=`<td style="color:${val==='P'?'green':'red'};text-align:center;border:1px solid #ccc;">${val}</td>`;
+    });
+    html+=`<td>${totalP}</td><td>${dates.length-totalP}</td>`;
+    html+="</tr></table>";
+    display.innerHTML=html;
+}
+
+// Excel Import
+function importExcel(event){
+    const file = event.target.files[0];
+    if(!file) return;
+    const reader = new FileReader();
+    reader.onload=function(e){
+        const data = new Uint8Array(e.target.result);
+        const workbook = XLSX.read(data, {type:'array'});
+        const sheet = workbook.Sheets[workbook.SheetNames[0]];
+        const jsonData = XLSX.utils.sheet_to_json(sheet, {header:1});
+        const header = jsonData[0];
+        for(let i=1;i<jsonData.length;i++){
+            const row=jsonData[i];
+            const name=row[0];
+            if(!name) continue;
+            if(!students.includes(name)) students.push(name);
+            for(let d=1;d<header.length;d++){
+                const val = row[d]? row[d].toString().trim().toUpperCase():'A';
+                const key = `${selectedYear}-${selectedMonth+1}_${name}_${d}`;
+                attendanceData[key] = val==='P';
+            }
+        }
+        saveData(); updateSummarySelect(); generateCalendar(); showSummary();
+    };
+    reader.readAsArrayBuffer(file);
+}
+
+// Excel Export
+function exportToExcel(){
+    const daysInMonth = new Date(selectedYear, selectedMonth+1,0).getDate();
+    const dates = Array.from({length:daysInMonth},(_,i)=>i+1);
+    let wb = XLSX.utils.book_new();
+    let ws_data = [[`Sahil Attendance Summary`]];
+    let ws = XLSX.utils.aoa_to_sheet(ws_data);
+    ws['!merges'] = [{s:{r:0,c:0}, e:{r:0,c:daysInMonth+3}}];
+    XLSX.utils.sheet_add_aoa(ws, [[`Month: ${monthSelect.options[monthSelect.selectedIndex].text}`, `Year: ${selectedYear}`]], {origin:1});
+    let header = ["Name", ...dates, "Total P", "Total A"];
+    XLSX.utils.sheet_add_aoa(ws, [header], {origin:2});
+
+    students.forEach((s,i)=>{
+        let row=[s];
+        let totalP=0;
+        dates.forEach(d=>{
+            const key = `${selectedYear}-${selectedMonth+1}_${s}_${d}`;
+            const val = attendanceData[key]? 'P':'A';
+            if(val==='P') totalP++;
+            row.push(val);
+        });
+        row.push(totalP, dates.length-totalP);
+        XLSX.utils.sheet_add_aoa(ws, [row], {origin:i+3});
+    });
+    XLSX.utils.book_append_sheet(wb, ws, "Attendance");
+    XLSX.writeFile(wb, `Attendance_${monthSelect.options[monthSelect.selectedIndex].text}_${selectedYear}.xlsx`);
+}
+
+updateSummarySelect();
+generateCalendar();
+</script>
+
+</body>
+</html>
